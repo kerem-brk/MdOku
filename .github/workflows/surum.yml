@@ -1,0 +1,41 @@
+# v1.2.3 gibi bir etiket gönderilince derler, test eder ve sürüm sayfasını taslak olarak hazırlar.
+name: Sürüm
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  derle:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Etiket ile Cargo.toml sürümü aynı mı
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$v") { throw "Etiket $env:GITHUB_REF_NAME, Cargo.toml v$v" }
+          "VERSION=$v" >> $env:GITHUB_ENV
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Kurulum dosyası
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$env:VERSION" kurulum\MdOku.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target\release\MdOku.exe "kurulum\cikti\MdOku-$env:VERSION.exe"
+          Get-FileHash kurulum\cikti\*.exe | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" } | Set-Content kurulum\cikti\SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MdOku
+          path: kurulum/cikti/*
+      - name: Taslak sürüm
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME (Get-ChildItem kurulum\cikti\*).FullName --draft --title "MdOku $env:VERSION" --notes-file CHANGELOG.md
